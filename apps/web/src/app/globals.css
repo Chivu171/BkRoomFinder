@@ -1,0 +1,112 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 238 243 250;
+    --foreground: 16 33 59;
+  }
+
+  * {
+    @apply border-line;
+  }
+
+  body {
+    @apply bg-blueprint text-ink antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1, "tnum" 1;
+  }
+
+  ::selection {
+    @apply bg-gold text-navy-deep;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-gold ring-offset-2 ring-offset-blueprint;
+  }
+}
+
+@layer components {
+  /* Blueprint drafting grid — the project's signature surface */
+  .blueprint-grid {
+    background-image:
+      linear-gradient(to right, rgba(0, 51, 102, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0, 51, 102, 0.045) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .blueprint-grid-major {
+    background-image:
+      linear-gradient(to right, rgba(0, 51, 102, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0, 51, 102, 0.045) 1px, transparent 1px),
+      linear-gradient(to right, rgba(0, 51, 102, 0.08) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0, 51, 102, 0.08) 1px, transparent 1px);
+    background-size:
+      28px 28px,
+      28px 28px,
+      140px 140px,
+      140px 140px;
+  }
+
+  /* Dimension-line number plate (engineering measure) */
+  .dim-tick {
+    @apply h-px w-2 bg-line-dark;
+  }
+
+  /* Price number — tabular, technical */
+  .price-figure {
+    @apply font-display font-bold tracking-tighter tabular-nums;
+  }
+
+  /* Hairline action row */
+  .meta-divider {
+    @apply flex items-center gap-2 text-steel-light;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Mapbox popup — align with the blueprint language */
+.mapboxgl-popup {
+  @apply font-sans;
+}
+
+.mapboxgl-popup-content {
+  @apply rounded-lg border border-line bg-surface p-0 shadow-card overflow-hidden;
+}
+
+.mapboxgl-popup-close-button {
+  @apply text-steel-light hover:text-ink p-1.5;
+}
+
+.mapboxgl-ctrl-group {
+  @apply rounded-md border border-line bg-surface shadow-card overflow-hidden;
+}
+
+.mapboxgl-ctrl-group button {
+  @apply text-navy;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

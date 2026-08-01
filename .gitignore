@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+apps/*/node_modules/
+packages/*/node_modules/
+.pnpm-store/
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+
+# Env & secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+!.env.example
+apps/web/.env.local
+apps/crawler/.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Crawler debug artifacts
+debug_*.html
+
+# Supabase CLI
+packages/supabase/supabase/.temp/
+
+# OS
+.DS_Store
+
+# Logs
+npm-debug.log*
+pnpm-debug.log*
+*.log
+
+# IDE
+.vscode/
+.idea/

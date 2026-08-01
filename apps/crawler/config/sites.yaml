@@ -1,0 +1,125 @@
+# Site configurations for crawler
+# Each site has selectors for extracting structured data
+
+sites:
+  phongtro123:
+    name: "Phongtro123"
+    base_url: "https://phongtro123.com"
+    search_url: "https://phongtro123.com/tinh-thanh/ha-noi"
+    list_selector: "div.col-md-9.col-lg-8 a[href*='-pr'][href$='.html']"
+    pagination: "/page/{page}"
+    max_pages: 5
+    detail_selectors:
+      title: "h1"
+      price: ".text-green.fs-5.fw-bold, .text-green, span[class*='text-green']"
+      area: "div.d-flex:has(.text-green) > span:last-child"
+      address: "tr:contains('Địa chỉ') td.pb-1:last-child"
+      description: "p"
+      images: "img[src*='pt123.cdn.static123.com'], img[src*='static123.com']"
+      phones: "a[href^='tel:']"
+      amenities: "li, .amenity, .feature, [class*='amenity'], [class*='feature']"
+      host_name: ".author, .host, .owner, [class*='author']"
+    rate_limit_ms: 2000
+    requires_js: false
+    anti_bot: "none"
+
+  batdongsan:
+    name: "Batdongsan.com.vn"
+    base_url: "https://batdongsan.com.vn"
+    search_url: "https://batdongsan.com.vn/cho-thue-phong-tro-ha-noi"
+    list_selector: ".product-item a, .product a, .re__card a, a[href*='/cho-thue/']"
+    pagination: "/p{page}"
+    max_pages: 50
+    detail_selectors:
+      title: "h1, .re__pr-title, .title"
+      price: ".price, .re__pr-price, [class*='price']"
+      area: ".area, .re__pr-area, [class*='area']"
+      address: ".address, .re__pr-address, [class*='address']"
+      description: ".description, .re__pr-description, [class*='description']"
+      images: "img[src*='http'], .gallery img, .re__pr-images img"
+      phones: ".phone, .contact, [class*='phone'], a[href^='tel:']"
+      amenities: "li, .amenity, .feature, [class*='amenity']"
+      host_name: ".agent-name, .re__contact-name, .author"
+    rate_limit_ms: 3000
+    requires_js: true
+    anti_bot: "cloudflare"
+
+  chotot:
+    name: "Chotot.com"
+    base_url: "https://nha.chotot.com"
+    search_url: "https://nha.chotot.com/ha-noi/phong-tro-cho-thue"
+    list_selector: "a[href*='/ha-noi/'], a[href*='/mua-ban/'], .ListAd_item a, [data-testid='ad-item'] a"
+    pagination: "?page={page}"
+    max_pages: 50
+    detail_selectors:
+      title: "h1, .AdDecription_title, .title"
+      price: ".price, .AdDecription_price, [class*='price']"
+      area: ".area, .AdDecription_area, [class*='area']"
+      address: ".address, .AdDecription_address, [class*='address']"
+      description: ".description, .AdDecription_description, [class*='description']"
+      images: "img[src*='http'], .gallery img, [data-testid='image']"
+      phones: ".phone, .contact, [class*='phone'], a[href^='tel:']"
+      amenities: "li, .amenity, .feature, [class*='amenity']"
+      host_name: ".seller-name, .AdDecription_seller, .author"
+    rate_limit_ms: 3000
+    requires_js: true
+    anti_bot: "recaptcha"
+
+  meeyland:
+    name: "Meeyland"
+    base_url: "https://meeyland.com"
+    search_url: "https://meeyland.com/cho-thue-phong-tro-g22"
+    list_selector: "a[href*='/cho-thue-phong-tro-'][href*='/i'][href*='/']"
+    pagination: "?page={page}"
+    max_pages: 50
+    detail_selectors:
+      title: "h1"
+      price: ".text-fs-24.qmd\\:text-fs-36, .text-base.xl\\:text-fs-20.font-medium.text-error-600, [class*='text-error-600'][class*='font-medium']"
+      area: ".w-full.flex.items-center.gap-4, [class*='flex'][class*='items-center'][class*='gap']"
+      address: "[class*='breadcrumb'], [class*='address']"
+      description: ".article-description, [class*='article-description']"
+      images: "img[src*='meeyland.com']"
+      phones: "a[href^='tel:']"
+      amenities: "[class*='amenity'], [class*='feature'], li"
+      host_name: "[class*='agent'], [class*='owner'], [class*='author']"
+    rate_limit_ms: 3000
+    requires_js: true
+    anti_bot: "cloudflare"
+
+  facebook_groups:
+    name: "Facebook Groups"
+    base_url: "https://www.facebook.com"
+    groups:
+      - "https://www.facebook.com/groups/774199205937037"
+      - "https://www.facebook.com/groups/2586109564794929"
+    # Note: FB requires login, use with caution
+    # Better to use unofficial API or skip for MVP
+    detail_selectors:
+      title: "[data-testid='post-message'], .userContent"
+      price: "regex: (\\d+[.,]?\\d*)\\s*(tr|triệu|trieu|nghìn|k|trăm)"
+      area: "regex: (\\d+)\\s*(m2|m²|vuông)"
+      address: "regex: (địa chỉ|đ/c|address)[:\\s]+([^\\n]+)"
+      description: "[data-testid='post-message']"
+      images: "img[src*='fbcdn'], img[src*='scontent']"
+      phones: "regex: (0[0-9]{9,10})"
+      amenities: "regex: (điều hòa|wifi|máy giặt|bếp|bảo vệ|camera|gửi xe|ban công|thang máy)"
+      host_name: "h3 strong, .actor-name"
+    rate_limit_ms: 5000
+    requires_js: true
+    anti_bot: "heavy"
+    use_api_fallback: true
+
+# Default selectors for unknown sites
+default:
+  list_selector: ".item, .post, .listing, [data-id]"
+  detail_selectors:
+    title: "h1, .title"
+    price: ".price, .cost"
+    area: ".area, .size"
+    address: ".address, .location"
+    description: ".description, .content, .detail"
+    images: "img"
+    phones: ".phone, .contact"
+    amenities: ".amenities li, .features li"
+    host_name: ".author, .seller, .host"
+  rate_limit_ms: 3000
