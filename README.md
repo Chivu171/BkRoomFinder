@@ -83,6 +83,18 @@ python -m crawler.main --all --max-pages 3
 
 > ⚠️ Crawler chạy **thủ công trên máy cá nhân** — không có cron/server. Listing hết hạn sau **36h** (ẩn tự động qua `expires_at`).
 
+**Crawl Facebook (khuyến nghị đăng nhập):**
+
+FB giới hạn bài hiển thị khi chưa đăng nhập (~3-4 bài/group). Để lấy đầy đủ, export session đã đăng nhập trước khi crawl:
+
+```bash
+cd apps/crawler
+python scripts/export_fb_cookies.py   # mở browser, đăng nhập FB, nhấn Enter → lưu storage_state.json
+python -m crawler.main --site facebook_groups   # tự dùng session
+```
+
+Detection bài cho thuê dùng **scoring** (giá/diện tích/verb "cho thuê"/SDT… ≥ ngưỡng) và loại bài "đi tìm phòng/ở ghép" qua negative signals. Nếu không có session, crawler vẫn chạy nhưng ít bài hơn.
+
 ## 🔧 Env Variables
 
 Xem [`.env.example`](.env.example) đầy đủ. Khác biệt giữa 2 app:

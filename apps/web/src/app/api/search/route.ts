@@ -6,11 +6,18 @@ import { NextRequest, NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 
 let _openai: OpenAI | null = null;
+// Once the AI provider fails (e.g. OpenRouter out of credits), stop calling it so
+// search stays snappy — fall back to the keyword parser immediately.
+let aiUnavailable = false;
 function getOpenAI() {
   if (!_openai) {
     _openai = new OpenAI({
       apiKey: process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY,
       baseURL: process.env.OPENROUTER_BASE_URL || 'https://api.openai.com/v1',
+      // Don't let a slow/dead AI provider (e.g. out-of-credit OpenRouter) stall the
+      // whole search: fail fast and let the keyword fallback run instead.
+      timeout: 5000,
+      maxRetries: 0,
     });
   }
   return _openai;
@@ -47,6 +54,9 @@ Trích xuất các filter sau từ câu hỏi tiếng Việt:
 
 Trả về JSON hợp lệ. Nếu không chắc chắn, bỏ qua field đó.`;
 
+  // Skip the AI call entirely once we know it's down (e.g. out of credits).
+  if (aiUnavailable) return { filters: {}, confidence: 0.6, intent: 'search' };
+
   try {
     const completion = await getOpenAI().chat.completions.create({
       model: MODEL,
@@ -64,8 +74,8 @@ Trả về JSON hợp lệ. Nếu không chắc chắn, bỏ qua field đó.`;
       confidence: 0.9,
       intent: 'search',
     };
-  } catch {
-    // Fallback: simple keyword extraction
+  } catch (e) {
+    aiUnavailable = true;
     const filters: Record<string, unknown> = {};
     const q = query.toLowerCase();
     
@@ -106,6 +116,8 @@ Trả về JSON hợp lệ. Nếu không chắc chắn, bỏ qua field đó.`;
 
 // Generate embedding for semantic search
 async function getEmbedding(text: string): Promise<number[]> {
+  // Skip the call entirely once we know the AI provider is down.
+  if (aiUnavailable) return new Array(1536).fill(0);
   try {
     const useOpenRouter = !!(process.env.OPENROUTER_API_KEY);
     const response = await getOpenAI().embeddings.create({
@@ -115,6 +127,7 @@ async function getEmbedding(text: string): Promise<number[]> {
     });
     return response.data[0].embedding;
   } catch {
+    aiUnavailable = true;
     // Return zero vector as fallback
     return new Array(1536).fill(0);
   }
@@ -259,15 +272,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Query is required' }, { status: 400 });
     }
 
-    // Parse natural language query
-    const { filters: parsedFilters, confidence } = await parseQuery(query);
-    
+    // Parse natural language query + generate embedding in parallel
+    const [{ filters: parsedFilters, confidence }, embedding] = await Promise.all([
+      parseQuery(query),
+      getEmbedding(query),
+    ]);
+
     // Merge with user-provided filters (user filters take precedence)
     const mergedFilters = { ...parsedFilters, ...userFilters };
-    
-    // Generate embedding for semantic search
-    const embedding = await getEmbedding(query);
-    
+
     // Fetch all active listings
     const supabase = createServerClient();
     const { data: allListings, error } = await supabase

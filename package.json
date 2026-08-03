@@ -13,8 +13,8 @@
     "typecheck": "turbo run typecheck",
     "db:push": "turbo run db:push",
     "db:migrate": "turbo run db:migrate",
-    "crawler:dev": "turbo run dev --filter=crawler",
-    "web:dev": "turbo run dev --filter=web"
+    "crawler:dev": "cd apps/crawler && source venv/bin/activate && python -m crawler.main",
+    "web:dev": "turbo run dev --filter=@bkroomfinder/web"
   },
   "devDependencies": {
     "turbo": "^2.1.0",

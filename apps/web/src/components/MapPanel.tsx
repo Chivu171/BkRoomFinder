@@ -43,6 +43,7 @@ export default function MapPanel({ listings, maxRadiusM, onSelect, className }: 
     if (!hasToken || !mapContainer.current || mapRef.current) return;
     const newMap = new Map({
       container: mapContainer.current,
+      accessToken: MAPBOX_TOKEN,
       style: 'mapbox://styles/mapbox/light-v11',
       center: BK_CENTER,
       zoom: 14,

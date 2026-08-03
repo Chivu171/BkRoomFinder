@@ -33,6 +33,7 @@ class CrawlerSettings(BaseSettings):
     llm_provider: str = "openrouter"
     bk_lat: float = 21.0026
     bk_lng: float = 105.8445
+    storage_state: Optional[str] = None  # path to saved browser session (FB login cookies)
 
     model_config = {
         "env_file": ".env",

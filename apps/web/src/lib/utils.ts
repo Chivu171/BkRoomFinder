@@ -5,7 +5,8 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatPriceVND(price: number): string {
+export function formatPriceVND(price: number | null | undefined): string {
+  if (price == null || price <= 0) return 'Liên hệ';
   return new Intl.NumberFormat('vi-VN').format(price) + 'đ';
 }
 

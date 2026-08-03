@@ -59,7 +59,7 @@ export interface Database {
           source_url: string;
           source_name: string;
           title: string;
-          price_vnd: number;
+          price_vnd: number | null;
           area_m2: number | null;
           address: string;
           lat: number | null;
@@ -93,7 +93,7 @@ export interface Database {
           source_url: string;
           source_name: string;
           title: string;
-          price_vnd: number;
+          price_vnd?: number | null;
           area_m2?: number | null;
           address: string;
           lat?: number | null;

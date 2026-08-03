@@ -48,3 +48,9 @@ pnpm-debug.log*
 # IDE
 .vscode/
 .idea/
+
+# FB login session (contains cookies) — never commit
+apps/crawler/storage_state.json
+
+# Turbo cache
+.turbo/

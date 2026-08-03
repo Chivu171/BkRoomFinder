@@ -1,8 +1,11 @@
 import asyncio
 import random
-from typing import Optional
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
 from playwright.async_api import async_playwright, Browser, BrowserContext, Playwright
+
 from crawler.config import SiteConfig
 
 
@@ -13,6 +16,17 @@ class BrowserManager:
         self._browser: Optional[Browser] = None
         self.user_agents = [ua.strip() for ua in settings.user_agents.split(";")]
         self.headless = getattr(settings, "headless", True)
+
+    def get_storage_state_path(self) -> Optional[str]:
+        """Return path to a saved browser session (cookies) if it exists."""
+        path = getattr(self.settings, "storage_state", None)
+        if path and Path(path).exists():
+            return path
+        # Fallback: look for the conventional file next to the crawler
+        for candidate in ("storage_state.json", "fb_storage_state.json"):
+            if Path(candidate).exists():
+                return candidate
+        return None
 
     async def start(self):
         """Initialize playwright and browser."""
@@ -51,7 +65,8 @@ class BrowserManager:
         if not self._browser:
             await self.start()
 
-        context = await self._browser.new_context(
+        storage_state = self.get_storage_state_path()
+        context_kwargs = dict(
             user_agent=self.get_random_user_agent(),
             viewport={"width": 1366, "height": 768},
             locale="vi-VN",
@@ -63,6 +78,12 @@ class BrowserManager:
             java_script_enabled=True,
             bypass_csp=True,
         )
+        # Reuse saved login session (FB) if available
+        if storage_state:
+            context_kwargs["storage_state"] = storage_state
+            print(f"  🔑 Using saved browser session: {storage_state}")
+
+        context = await self._browser.new_context(**context_kwargs)
 
         # Add stealth scripts
         await context.add_init_script("""

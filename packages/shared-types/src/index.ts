@@ -3,7 +3,7 @@ export interface Listing {
   source_url: string;
   source_name: string;
   title: string;
-  price_vnd: number;
+  price_vnd: number | null;
   area_m2?: number;
   address: string;
   lat?: number;
