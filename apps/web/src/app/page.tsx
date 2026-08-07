@@ -126,6 +126,7 @@ export default function HomePage() {
   };
 
   const handleSubmit = () => {
+    if (loading) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     search(query);
   };

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/coding/schema.json",
+  "version": 3,
+  "builds": [
+    {
+      "src": "apps/web/package.json",
+      "use": "@vercel/next",
+      "env": {
+        "NEXT_PUBLIC_APP_URL": "https://bkroomfinder.vercel.app"
+      }
+    }
+  ],
+  "routes": [
+    {
+      "src": "/api/(.*)",
+      "dest": "/apps/web/src/app/api/$1"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/apps/web/$1"
+    }
+  ],
+  "env": {
+    "NEXT_PUBLIC_MAPBOX_TOKEN": "your_mapbox_token_here"
+  },
+  "git": {
+    "inclusionPaths": ["apps/web/**", "packages/**"]
+  }
+}

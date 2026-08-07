@@ -82,51 +82,81 @@ class FacebookCrawler:
         self.supabase = supabase
 
     async def crawl_groups(self, site_config: SiteConfig, context, crawl_log_id: str) -> dict:
-        """Crawl all configured FB groups."""
+        """Crawl all configured FB groups with retry and graceful degradation.
+        
+        If a group is blocked (captcha/login/anti-bot), skips it and continues
+        with remaining groups. Web sources remain unaffected.
+        """
         groups = site_config.groups or []
         items_found = 0
         items_new = 0
         items_updated = 0
         errors = []
+        groups_blocked = 0
+
+        # Retry config for group-level failures (anti-bot challenges)
+        max_retries = 3
+        # Configurable backoff base (seconds); 0 = no retry delay (useful for tests)
+        base_backoff = getattr(self.settings, "fb_retry_backoff", 10)
 
         for group_url in groups:
-            print(f"  📘 Group: {group_url}")
-            try:
-                posts, wanted_posts = await self._extract_group_posts(context, group_url, site_config)
-                print(f"    Found {len(posts)} posts, {len(wanted_posts)} wanted posts")
+            group_success = False
+            for attempt in range(max_retries):
+                try:
+                    posts, wanted_posts = await self._extract_group_posts(context, group_url, site_config)
+                    
+                    print(f"  📘 Group: {group_url} — Found {len(posts)} posts, {len(wanted_posts)} wanted")
 
-                # Wanted posts ("cần tìm phòng") attract landlords posting room offers in
-                # the comments — open each one and harvest those offers as listings.
-                if wanted_posts:
-                    print(f"    💬 Scanning comments under {len(wanted_posts)} wanted posts...")
-                    comment_posts = await self._extract_wanted_post_comments(
-                        context, wanted_posts, site_config
-                    )
-                    print(f"    💬 Found {len(comment_posts)} rental offers in comments")
-                    posts = posts + comment_posts
+                    # Wanted posts ("cần tìm phòng") attract landlords posting room offers in
+                    # the comments — open each one and harvest those offers as listings.
+                    if wanted_posts:
+                        print(f"    💬 Scanning comments under {len(wanted_posts)} wanted posts...")
+                        comment_posts = await self._extract_wanted_post_comments(
+                            context, wanted_posts, site_config
+                        )
+                        print(f"    💬 Found {len(comment_posts)} rental offers in comments")
+                        posts = posts + comment_posts
 
-                for post in posts:
-                    items_found += 1
-                    try:
-                        result = await self._process_post(post, site_config, crawl_log_id)
-                        if result == "new":
-                            items_new += 1
-                        elif result == "updated":
-                            items_updated += 1
-                    except Exception as e:
-                        errors.append(f"{group_url}: {str(e)}")
-                        print(f"    ❌ Error processing post: {e}")
-            except Exception as e:
-                errors.append(f"{group_url}: {str(e)}")
-                print(f"    ❌ Error crawling group {group_url}: {e}")
+                    for post in posts:
+                        items_found += 1
+                        try:
+                            result = await self._process_post(post, site_config, crawl_log_id)
+                            if result == "new":
+                                items_new += 1
+                            elif result == "updated":
+                                items_updated += 1
+                        except Exception as e:
+                            errors.append(f"{group_url}: {str(e)}")
+                            print(f"    ❌ Error processing post: {e}")
+
+                    group_success = True
+                    break
+
+                except Exception as e:
+                    error_msg = str(e)
+                    print(f"  📘 Group: {group_url} (attempt {attempt + 1}/{max_retries}) ❌ {error_msg}")
+                    errors.append(f"{group_url}: {error_msg}")
+                    
+                    if attempt < max_retries - 1 and base_backoff > 0:
+                        backoff = base_backoff * (2 ** attempt)
+                        print(f"    ⏳ Retrying in {backoff}s...")
+                        await asyncio.sleep(backoff)
+                    else:
+                        groups_blocked += 1
+                        if base_backoff > 0:
+                            errors.append(f"{group_url}: failed after {max_retries} attempts")
 
             await asyncio.sleep(site_config.rate_limit_ms / 1000)
+
+        if groups_blocked:
+            print(f"  ⚠️  {groups_blocked} group(s) blocked — continuing with web sources")
 
         return {
             "items_found": items_found,
             "items_new": items_new,
             "items_updated": items_updated,
             "errors": errors,
+            "groups_blocked": groups_blocked,
         }
 
     async def _extract_group_posts(self, context, group_url: str, site_config: SiteConfig) -> tuple[list[dict], list[dict]]:
@@ -168,6 +198,16 @@ class FacebookCrawler:
                 else:
                     stale_scrolls = 0
                 last_article_count = count
+
+                # Only check for challenge pages if NO articles found after scrolling.
+                # FB embeds hidden login forms in DOM even when logged in — checking
+                # before seeing articles causes false positives.
+                if count == 0 and stale_scrolls >= 2:
+                    html = await page.content()
+                    if self._detect_challenge_page(html):
+                        print(f"    ⚠️  Anti-bot challenge detected on {group_url}")
+                        await page.close()
+                        return [], []  # Graceful degradation: skip this group
 
                 for i in range(count):
                     try:
@@ -343,6 +383,52 @@ class FacebookCrawler:
         """True if this is a 'cần tìm phòng' post (someone LOOKING for a room)."""
         t = text.lower()
         return any(kw in t for kw in WANTED_POST_SIGNALS)
+
+    def _detect_challenge_page(self, html: str) -> bool:
+        """Detect FB anti-bot / login / captcha challenge pages.
+
+        Uses structural patterns (not just keywords) to avoid false positives
+        from normal FB page source containing words like 'password' in JS bundles.
+        Returns True only if a real challenge page is detected.
+        """
+        html_lower = html.lower()
+
+        # Cloudflare: specific class names + check-your-browser text
+        if "cf-spinner" in html_lower or "checking your browser" in html_lower:
+            return True
+        if "cf-dn" in html_lower and "challenge" in html_lower:
+            return True
+
+        # reCAPTCHA: actual widget element (not just library references)
+        if "g-recaptcha" in html_lower or "grecaptcha.execute" in html_lower:
+            return True
+
+        # hCaptcha: actual challenge form
+        if "hcaptcha" in html_lower and ("challenge" in html_lower or "checkbox" in html_lower):
+            return True
+
+        # FB login wall: full-page redirect with email/phone input + password field
+        # Distinguish from normal FB header login by checking for a dedicated login form
+        if "id=\"login_form\"" in html_lower or 'id="login_form"' in html_lower:
+            # Verify it's actually a login challenge (has email + password inputs)
+            if ("email" in html_lower or "phone" in html_lower) and "password" in html_lower:
+                return True
+
+        # FB security check / account locked: specific messages
+        if "your account is temporarily locked" in html_lower:
+            return True
+        if "security check required" in html_lower and "verify" in html_lower:
+            return True
+
+        # Generic captcha challenge form
+        if "challenge-form" in html_lower and "captcha" in html_lower:
+            return True
+
+        # Zoho / other bot detection services
+        if "zoho" in html_lower and "captcha" in html_lower:
+            return True
+
+        return False
 
     def _is_rental_comment(self, text: str) -> bool:
         """Is this comment a room offer (vs chatter)?

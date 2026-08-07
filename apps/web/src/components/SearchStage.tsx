@@ -65,7 +65,7 @@ export default function SearchStage({
                 {loading && <Loader2 className="h-4 w-4 animate-spin text-gold" aria-label="Đang tìm" />}
                 <button
                   type="submit"
-                  disabled={loading || !query.trim()}
+                  disabled={!query.trim()}
                   className="rounded-md bg-gold px-4 py-2 font-display text-sm font-bold text-navy-deep transition-colors hover:bg-gold-bright disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Tìm ngay

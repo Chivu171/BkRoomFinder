@@ -34,6 +34,8 @@ class CrawlerSettings(BaseSettings):
     bk_lat: float = 21.0026
     bk_lng: float = 105.8445
     storage_state: Optional[str] = None  # path to saved browser session (FB login cookies)
+    crawl_strategy: str = "playwright"   # or "crawler4ai" for Crawler4AI-first
+    headless: bool = True                 # browser headless mode
 
     model_config = {
         "env_file": ".env",
@@ -86,6 +88,9 @@ class Crawler:
                     items_new = fb_result["items_new"]
                     items_updated = fb_result["items_updated"]
                     errors = fb_result["errors"]
+                    # Track blocked groups in crawl log
+                    if fb_result.get("groups_blocked", 0) > 0:
+                        print(f"  ⚠️  {fb_result['groups_blocked']} FB group(s) blocked — web sources continue unaffected")
                 else:
                     page = await context.new_page()
                     

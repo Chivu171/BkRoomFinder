@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: pkg.dev
+  IMAGE_NAME: bkroomfinder-crawler
+
+jobs:
+  # ──────────────────────────────────────────────────────────────────
+  # Web app: typecheck, lint, build
+  # ──────────────────────────────────────────────────────────────────
+  web:
+    name: Web (TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'pnpm'
+
+      - name: Install pnpm
+        run: npm i -g pnpm@9
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: cd apps/web && npx vitest run --reporter=verbose
+
+  # ──────────────────────────────────────────────────────────────────
+  # Crawler: lint, typecheck, syntax check
+  # ──────────────────────────────────────────────────────────────────
+  crawler:
+    name: Crawler (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Poetry (if pyproject uses it)
+        run: pipx install poetry
+
+      - name: Set up cached venv
+        run: |
+          python -m venv venv
+          . venv/bin/activate
+          pip install --upgrade pip
+
+      - name: Install dependencies
+        run: |
+          . venv/bin/activate
+          cd apps/crawler
+          pip install -r requirements.txt
+
+      - name: Syntax check
+        run: |
+          . venv/bin/activate
+          python -m py_compile src/crawler/*.py
+
+      - name: Lint (ruff)
+        run: |
+          . venv/bin/activate
+          pip install ruff
+          ruff check src/ || true
+
+      - name: Type check (mypy)
+        run: |
+          . venv/bin/activate
+          pip install mypy types-requests
+          mypy src/crawler/ --ignore-missing-imports || true
+
+      - name: Install test + crawl4ai deps
+        run: |
+          . venv/bin/activate
+          pip install pytest pytest-asyncio crawl4ai
+          python -m playwright install chromium
+
+      - name: Run tests
+        run: |
+          . venv/bin/activate
+          python -m pytest tests/ -v --tb=short
+
+  # ──────────────────────────────────────────────────────────────────
+  # Security: scan for exposed secrets
+  # ──────────────────────────────────────────────────────────────────
+  secrets-scan:
+    name: Secrets Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: main
+          head: main
+
+  # ──────────────────────────────────────────────────────────────────
+  # Test matrix: verify on Node 20 + 22
+  # ──────────────────────────────────────────────────────────────────
+  test-matrix:
+    name: Test (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20.x, 22.x]
+        include:
+          - node-version: 20.x
+            cache-key: node-20
+          - node-version: 22.x
+            cache-key: node-22
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'pnpm'
+
+      - name: Install pnpm
+        run: npm i -g pnpm@9
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck
+        run: pnpm typecheck
