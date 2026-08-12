@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from playwright.async_api import Page
@@ -49,6 +51,11 @@ WANTED_POST_SIGNALS = [
     "tìm bạn ở", "cần bạn ở ghép", "ai có phòng", "bạn nào có phòng", "nhờ tư vấn",
     "xin tư vấn", "nên chọn", "nên thuê", "mọi người cho hỏi", "cho mình hỏi",
     "các bạn cho hỏi", "em hỏi", "hỏi giá", "giá bao nhiêu", "có phòng nào",
+    # Same intent, different phrasing — landlords reply to all of these, so
+    # missing any one loses room offers (e.g. "kiếm phòng" == "cần tìm phòng").
+    "kiếm phòng", "kiếm trọ", "tìm trọ", "cần trọ", "tìm phòng trọ",
+    "kiếm phòng trọ", "tìm chỗ ở", "kiếm chỗ ở", "cần chỗ ở", "ghép phòng",
+    "tìm ở ghép", "cần ở ghép", "xin ở ghép",
 ]
 
 # Signals that the poster is a broker/owner offering (vs student searching)
@@ -330,10 +337,10 @@ class FacebookCrawler:
                     box = await img.bounding_box()
                     if box and (box["width"] < 80 or box["height"] < 80):
                         continue
-                    # Clean URL query string noise (keep image path + minimal params)
-                    base = src.split("&")[0].split("?")[0]
-                    if base and base not in urls:
-                        urls.append(base)
+                    # Keep the FULL URL — FB CDN serves images via signed query
+                    # params (oh/oe/_nc_*); stripping them causes HTTP 403.
+                    if src and src not in urls:
+                        urls.append(src)
                 except Exception:
                     continue
             return urls[:8]
@@ -444,90 +451,176 @@ class FacebookCrawler:
         return ex.price_vnd is not None or ex.address is not None or bool(ex.phones)
 
     async def _extract_wanted_post_comments(self, context, wanted_posts, site_config) -> list[dict]:
-        """Open each wanted post and harvest rental offers from its comments.
+        """Open wanted posts and harvest rental offers from their comments.
 
         Landlords commonly reply to "cần tìm phòng" posts with their own room ads
         (price, phone, address). Each such comment becomes its own listing.
+
+        Runs post harvesting concurrently (bounded by ``fb_harvest_parallel``),
+        caps total work via ``fb_harvest_budget_sec``, and dedupes offers across
+        posts so one landlord pasting the same ad into several wanted posts
+        yields a single listing (while different rooms from the same phone stay
+        separate).
         """
-        results = []
-        seen = set()
-        # Bound the work: at most N wanted posts per group, M comments each.
-        for wp in wanted_posts[:5]:
-            permalink = wp["permalink"]
-            if not permalink or permalink in seen:
+        max_posts = getattr(self.settings, "fb_max_wanted_posts", 30)
+        max_offers = getattr(self.settings, "fb_max_offers_per_post", 40)
+        parallel = getattr(self.settings, "fb_harvest_parallel", 3)
+        budget_sec = getattr(self.settings, "fb_harvest_budget_sec", 600)
+        deadline = time.monotonic() + budget_sec
+
+        posts = []
+        seen_posts = set()
+        for wp in wanted_posts:
+            permalink = wp.get("permalink")
+            if not permalink or permalink in seen_posts:
                 continue
-            seen.add(permalink)
-            try:
-                page = await context.new_page()
+            seen_posts.add(permalink)
+            posts.append(wp)
+            if len(posts) >= max_posts:
+                break
+
+        sem = asyncio.Semaphore(parallel)
+
+        async def harvest_one(wp: dict) -> list[dict]:
+            async with sem:
+                if time.monotonic() > deadline:
+                    return []
                 try:
-                    await page.goto(permalink, wait_until="domcontentloaded", timeout=60000)
-                    await page.wait_for_timeout(5000)
+                    offers = await self._harvest_post_comments(
+                        context, wp, site_config, max_offers, deadline
+                    )
+                except Exception as e:
+                    print(f"    ⚠️  Comment harvest failed for {wp.get('permalink')}: {e}")
+                    return []
+                await asyncio.sleep(site_config.rate_limit_ms / 1000)
+                return offers
 
-                    # Expand + scroll to load comment threads (VN & EN labels)
-                    for _ in range(8):
-                        for label in ("Xem thêm bình luận", "See more comments",
-                                      "Xem thêm câu trả lời", "See more replies",
-                                      "Xem thêm", "See more"):
-                            try:
-                                btn = page.get_by_text(label, exact=False).first
-                                if await btn.is_visible(timeout=500):
-                                    await btn.click()
-                                    await page.wait_for_timeout(800)
-                                    break
-                            except Exception:
-                                continue
-                        await page.keyboard.press("End")
-                        await page.wait_for_timeout(1200)
+        batches = await asyncio.gather(*[harvest_one(wp) for wp in posts])
 
-                    # Collect top-level rental offers from comments
-                    articles = page.locator("div[role='article']")
-                    count = await articles.count()
-                    offers = 0
-                    for i in range(count):
-                        try:
-                            el = articles.nth(i)
-                            text = await el.inner_text(timeout=2000)
-                            if not text.strip():
-                                continue
-                            clean = self._clean_post_text(text)
-                            # A comment offering a room has price/address/phone (regex
-                            # catchable) — the parent wanted post itself fails this check.
-                            if not self._is_rental_comment(clean):
-                                continue
-                            # comment permalink for dedupe
-                            links = await el.locator("a[href*='/groups/']").evaluate_all(
-                                "els => els.map(e => e.href)"
-                            )
-                            cid = None
-                            for href in links:
-                                if "comment_id=" in href:
-                                    cid = href.split("&__cft__")[0].split("&__tn__")[0]
-                                    break
-                            if not cid:
-                                continue
-                            ckey = cid
-                            if ckey in seen:
-                                continue
-                            seen.add(ckey)
-                            results.append({
-                                "permalink": cid,
-                                "author": self._extract_author(text),
-                                "text": clean,
-                                "is_comment": True,
-                                "images": [],
-                            })
-                            offers += 1
-                            if offers >= 8:
-                                break
-                        except Exception:
-                            continue
-                finally:
-                    await page.close()
-            except Exception:
-                continue
-            await asyncio.sleep(site_config.rate_limit_ms / 1000)
+        # Global dedup: same ad (phone + fingerprint) pasted into several posts → 1 listing.
+        results = []
+        seen_offers = set()
+        for offers in batches:
+            for offer in offers:
+                key = self._offer_key(offer)
+                if key in seen_offers:
+                    continue
+                seen_offers.add(key)
+                results.append(offer)
 
         return results
+
+    async def _harvest_post_comments(
+        self, context, wp: dict, site_config, max_offers: int, deadline: float
+    ) -> list[dict]:
+        """Open one wanted post and collect rental-offer comments from it."""
+        permalink = wp["permalink"]
+        offers = []
+        page = await context.new_page()
+        try:
+            await page.goto(permalink, wait_until="domcontentloaded", timeout=60000)
+            await page.wait_for_timeout(5000)
+
+            # Expand + scroll to load comment threads (VN & EN labels)
+            for _ in range(8):
+                for label in ("Xem thêm bình luận", "See more comments",
+                              "Xem thêm câu trả lời", "See more replies",
+                              "Xem thêm", "See more"):
+                    try:
+                        btn = page.get_by_text(label, exact=False).first
+                        if await btn.is_visible(timeout=500):
+                            await btn.click()
+                            await page.wait_for_timeout(800)
+                            break
+                    except Exception:
+                        continue
+                await page.keyboard.press("End")
+                await page.wait_for_timeout(1200)
+                if time.monotonic() > deadline:
+                    break
+
+            # Collect top-level rental offers from comments
+            articles = page.locator("div[role='article']")
+            count = await articles.count()
+            for i in range(count):
+                if len(offers) >= max_offers:
+                    break
+                if time.monotonic() > deadline:
+                    break
+                try:
+                    el = articles.nth(i)
+                    text = await el.inner_text(timeout=2000)
+                    if not text.strip():
+                        continue
+                    clean = self._clean_post_text(text)
+                    # A comment offering a room has price/address/phone (regex
+                    # catchable) — the parent wanted post itself fails this check.
+                    if not self._is_rental_comment(clean):
+                        continue
+                    comment_permalink = await self._extract_comment_permalink(el)
+                    if not comment_permalink:
+                        continue
+                    offers.append({
+                        "permalink": comment_permalink,
+                        "author": self._extract_author(text),
+                        "text": clean,
+                        "is_comment": True,
+                        "images": await self._collect_article_images(el),
+                        "harvested_comment": True,
+                    })
+                except Exception:
+                    continue
+        finally:
+            await page.close()
+
+        return offers
+
+    async def _extract_comment_permalink(self, article) -> Optional[str]:
+        """Return a stable permalink for a comment article, with fallbacks.
+
+        Prefers a real ``comment_id`` link; falls back to reply/story links; and
+        finally to a text-based synthetic key so cross-run dedupe still works.
+        """
+        links = await article.locator("a[href*='/groups/']").evaluate_all(
+            "els => els.map(e => e.href)"
+        )
+        cleaned = [h.split("&__cft__")[0].split("&__tn__")[0] for h in links]
+        for h in cleaned:
+            if "comment_id=" in h:
+                return h
+        for h in cleaned:
+            if "reply_comment_id=" in h or "story_fbid=" in h:
+                return h
+        try:
+            text = await article.inner_text(timeout=2000)
+            digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+            return f"facebook://comment/{digest}"
+        except Exception:
+            return None
+
+    def _offer_fingerprint(self, text: str) -> str:
+        """Normalized text for dedupe: lowercase, phone numbers removed, spaces collapsed.
+
+        Price/area/address are preserved — they describe the room itself, so the
+        same phone with different room details yields different fingerprints.
+        """
+        t = (text or "").lower()
+        t = re.sub(r"0[3|5|7|8|9]\d{8,9}", " ", t)
+        return re.sub(r"\s+", " ", t).strip()
+
+    def _offer_key(self, offer: dict) -> tuple:
+        """Dedupe key for an offer.
+
+        With a phone → (phone, fingerprint): the same landlord pasting the same
+        ad into several posts is one listing, but two DIFFERENT rooms from the
+        same phone stay separate. Without a phone → (permalink) — comment-level
+        dedupe only.
+        """
+        text = offer.get("text", "")
+        phones = re.findall(r"0[3|5|7|8|9]\d{8,9}", text)
+        if phones:
+            return ("phone", phones[0], self._offer_fingerprint(text))
+        return ("permalink", offer.get("permalink") or text)
 
     def _extract_author(self, text: str) -> Optional[str]:
         lines = [l.strip() for l in text.split("\n") if l.strip()]
@@ -581,8 +674,13 @@ class FacebookCrawler:
         extracted = self._regex_extract(post)
         extracted.images = post.get("images") or []
 
-        # If critical fields missing, use AI parser on the post text
-        needs_ai = extracted.price_vnd is None or extracted.address is None or extracted.area_m2 is None
+        # Comments harvested from wanted posts: run AI only when a phone is present
+        # but the address is missing (the weak spot of regex on terse comments) —
+        # avoids burning OpenRouter tokens on comments that are already complete.
+        if post.get("harvested_comment"):
+            needs_ai = bool(extracted.phones) and extracted.address is None
+        else:
+            needs_ai = extracted.price_vnd is None or extracted.address is None or extracted.area_m2 is None
         if needs_ai:
             print(f"    🤖 Using AI parser for FB post (missing fields)")
             ai_extracted = await self.parser.parse_fb_post(post)

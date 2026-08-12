@@ -36,6 +36,11 @@ class CrawlerSettings(BaseSettings):
     storage_state: Optional[str] = None  # path to saved browser session (FB login cookies)
     crawl_strategy: str = "playwright"   # or "crawler4ai" for Crawler4AI-first
     headless: bool = True                 # browser headless mode
+    fb_max_wanted_posts: int = 30         # harvest comments from up to N wanted posts
+    fb_max_offers_per_post: int = 40      # max rental-offer comments kept per wanted post
+    fb_harvest_parallel: int = 3          # concurrent comment-harvest pages
+    fb_harvest_budget_sec: int = 600      # total time budget for comment harvesting
+    fb_use_ai_for_comments: bool = True   # AI fallback for comments with phone but no address
 
     model_config = {
         "env_file": ".env",

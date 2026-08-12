@@ -134,6 +134,8 @@ Trích xuất thông tin và trả về JSON."""
             )
             content = response.choices[0].message.content
             data = json.loads(content)
+            if not isinstance(data, dict):
+                raise ValueError(f"LLM returned non-object JSON: {type(data).__name__}")
             parsed = self._parse_response(data)
             if parsed.host_name is None and post.get("author"):
                 parsed.host_name = post["author"]

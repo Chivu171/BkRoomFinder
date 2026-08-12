@@ -1,10 +1,11 @@
 """Tests for FacebookCrawler anti-bot detection and rental-post classification."""
 
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 # Import directly to access module-level heuristics
 from crawler.facebook import FacebookCrawler
+from crawler.extractor import ExtractedListing
 
 
 class TestDetectChallengePage:
@@ -194,6 +195,32 @@ class TestIsWantedPost:
         text = "Cho thuê phòng 2 triệu, 15m2, có AC"
         assert crawler._is_wanted_post(text) is False
 
+    def test_kie_m_phong_detected(self, crawler):
+        """'Kiếm phòng' (== 'cần tìm phòng') → True."""
+        text = "Kiếm phòng khu Cầu Giấy, giá ~2tr"
+        assert crawler._is_wanted_post(text) is True
+
+    def test_tim_tro_sos_detected(self, crawler):
+        """'SOS tìm trọ gấp' → True."""
+        text = "SOS tìm trọ gấp khu Bách Khoa"
+        assert crawler._is_wanted_post(text) is True
+
+    def test_can_cho_o_detected(self, crawler):
+        """'Cần chỗ ở gần BK' → True."""
+        text = "Cần chỗ ở gần BK, nam, đi học"
+        assert crawler._is_wanted_post(text) is True
+
+    def test_ghep_phong_detected(self, crawler):
+        """'Tìm bạn ghép phòng' → True."""
+        text = "Tìm bạn ghép phòng 2tr5, có AC, nữ"
+        assert crawler._is_wanted_post(text) is True
+
+    def test_rental_ad_not_wanted(self, crawler):
+        """A plain rental ad (no wanted phrasing) → rental, not wanted."""
+        text = "Cho thuê phòng 2tr ngõ X, 15m2, AC, LH 0909123456"
+        assert crawler._is_rental_post(text) is True
+        assert crawler._is_wanted_post(text) is False
+
 
 class TestIsRentalComment:
     """Tests for _is_rental_comment — detects rental offers in FB comments."""
@@ -294,3 +321,300 @@ class TestCrawlGroupsErrorHandling:
         assert result["items_found"] == 0
         assert result["items_new"] == 0
         assert result["items_updated"] == 0
+
+
+class TestOfferFingerprintAndKey:
+    """Tests for comment-offer dedupe helpers (_offer_fingerprint / _offer_key)."""
+
+    @pytest.fixture
+    def crawler(self):
+        settings = MagicMock()
+        settings.bk_lat = 21.0026
+        settings.bk_lng = 105.8445
+        return FacebookCrawler(
+            settings=settings,
+            parser=MagicMock(),
+            geocoder=MagicMock(),
+            embedder=MagicMock(),
+            supabase=MagicMock(),
+        )
+
+    def test_fingerprint_ignores_phone_variants(self, crawler):
+        """Two comments differing only in phone number → same fingerprint."""
+        a = crawler._offer_fingerprint("Cho thuê 2tr, LH 0912345678, ngõ 75")
+        b = crawler._offer_fingerprint("Cho thuê 2tr, LH 0987654321, ngõ 75")
+        assert a == b
+        assert "0912345678" not in a
+
+    def test_fingerprint_preserves_room_details(self, crawler):
+        """Price/area/address stay in the fingerprint — they describe the room."""
+        a = crawler._offer_fingerprint("Cho thuê 2tr ngõ 75 Giải Phóng")
+        b = crawler._offer_fingerprint("Cho thuê 3tr5 ngõ 55 Lê Thanh Nghị")
+        assert a != b
+
+    def test_offer_key_same_ad_pasted_twice(self, crawler):
+        """Same ad + same phone → same key regardless of permalink (spam dedupe)."""
+        o1 = {"text": "Cho thuê phòng 2tr ngõ 75 Giải Phóng, LH 0912345678", "permalink": "a"}
+        o2 = {"text": "Cho thuê phòng 2tr ngõ 75 Giải Phóng, LH 0912345678", "permalink": "b"}
+        assert crawler._offer_key(o1) == crawler._offer_key(o2)
+
+    def test_offer_key_different_room_same_phone(self, crawler):
+        """Same landlord/phone but DIFFERENT room details → different keys (kept)."""
+        o1 = {"text": "Cho thuê phòng 2tr ngõ 75 Giải Phóng, LH 0912345678", "permalink": "a"}
+        o2 = {"text": "Cho thuê phòng 3tr5 ngõ 55 Lê Thanh Nghị, LH 0912345678", "permalink": "b"}
+        assert crawler._offer_key(o1) != crawler._offer_key(o2)
+
+    def test_offer_key_no_phone_uses_permalink(self, crawler):
+        """Without a phone, dedupe falls back to comment permalink only."""
+        offer = {"text": "Có phòng trống 2tr", "permalink": "c1"}
+        assert crawler._offer_key(offer) == ("permalink", "c1")
+
+
+class TestHarvestWantedPostComments:
+    """Tests for _extract_wanted_post_comments — limits, parallelism, global dedupe."""
+
+    @pytest.fixture
+    def crawler(self):
+        settings = MagicMock()
+        settings.bk_lat = 21.0026
+        settings.bk_lng = 105.8445
+        settings.fb_max_wanted_posts = 30
+        settings.fb_max_offers_per_post = 40
+        settings.fb_harvest_parallel = 3
+        settings.fb_harvest_budget_sec = 600
+        return FacebookCrawler(
+            settings=settings,
+            parser=MagicMock(),
+            geocoder=MagicMock(),
+            embedder=MagicMock(),
+            supabase=MagicMock(),
+        )
+
+    @pytest.fixture
+    def site_config(self):
+        from crawler.config import SelectorConfig, SiteConfig
+        return SiteConfig(
+            key="facebook_groups",
+            name="Facebook Groups",
+            base_url="https://www.facebook.com",
+            search_url="",
+            list_selector="",
+            pagination="",
+            max_pages=1,
+            detail_selectors=SelectorConfig(),
+            rate_limit_ms=0,
+            groups=["https://www.facebook.com/groups/123"],
+        )
+
+    @pytest.mark.asyncio
+    async def test_dedup_same_ad_pasted_in_multiple_posts(self, crawler, site_config):
+        """One landlord pasting the same ad into two wanted posts → 1 listing."""
+        posts = [
+            {"permalink": "https://www.facebook.com/groups/1/posts/100"},
+            {"permalink": "https://www.facebook.com/groups/1/posts/200"},
+        ]
+
+        async def fake_harvest(context, wp, site_config, max_offers, deadline):
+            return [{
+                "permalink": wp["permalink"] + "/comment_id=5",
+                "author": "Chủ trọ",
+                "text": "Cho thuê phòng 2tr ngõ 75 Giải Phóng, LH 0912345678",
+                "is_comment": True,
+                "images": [],
+                "harvested_comment": True,
+            }]
+
+        crawler._harvest_post_comments = fake_harvest
+        result = await crawler._extract_wanted_post_comments(MagicMock(), posts, site_config)
+        assert len(result) == 1
+
+    @pytest.mark.asyncio
+    async def test_keeps_different_rooms_from_same_phone(self, crawler, site_config):
+        """Same phone but different price/address → both kept (different rooms)."""
+        posts = [{"permalink": "p1"}]
+
+        async def fake_harvest(context, wp, site_config, max_offers, deadline):
+            return [
+                {"permalink": "c1", "author": "Chủ", "text": "Cho thuê phòng 2tr ngõ 75 Giải Phóng, LH 0912345678", "is_comment": True, "images": [], "harvested_comment": True},
+                {"permalink": "c2", "author": "Chủ", "text": "Cho thuê phòng 3tr5 ngõ 55 Lê Thanh Nghị, LH 0912345678", "is_comment": True, "images": [], "harvested_comment": True},
+            ]
+
+        crawler._harvest_post_comments = fake_harvest
+        result = await crawler._extract_wanted_post_comments(MagicMock(), posts, site_config)
+        assert len(result) == 2
+
+    @pytest.mark.asyncio
+    async def test_no_phone_dedup_by_permalink(self, crawler, site_config):
+        """Two identical comments without a phone → deduped by permalink."""
+        posts = [{"permalink": "p1"}]
+
+        async def fake_harvest(context, wp, site_config, max_offers, deadline):
+            return [
+                {"permalink": "c1", "author": "Chủ", "text": "Có phòng trống 2tr", "is_comment": True, "images": [], "harvested_comment": True},
+                {"permalink": "c1", "author": "Chủ", "text": "Có phòng trống 2tr", "is_comment": True, "images": [], "harvested_comment": True},
+            ]
+
+        crawler._harvest_post_comments = fake_harvest
+        result = await crawler._extract_wanted_post_comments(MagicMock(), posts, site_config)
+        assert len(result) == 1
+
+    @pytest.mark.asyncio
+    async def test_respects_max_wanted_posts(self, crawler, site_config):
+        """Only fb_max_wanted_posts posts are opened, in order."""
+        crawler.settings.fb_max_wanted_posts = 2
+        posts = [{"permalink": f"p{i}"} for i in range(10)]
+        harvested = []
+
+        async def fake_harvest(context, wp, site_config, max_offers, deadline):
+            harvested.append(wp["permalink"])
+            return []
+
+        crawler._harvest_post_comments = fake_harvest
+        await crawler._extract_wanted_post_comments(MagicMock(), posts, site_config)
+        assert harvested == ["p0", "p1"]
+
+    @pytest.mark.asyncio
+    async def test_skips_wanted_posts_without_permalink(self, crawler, site_config):
+        """Posts lacking a permalink are ignored (nothing to open)."""
+        posts = [{"permalink": ""}, {"permalink": "p1"}]
+        harvested = []
+
+        async def fake_harvest(context, wp, site_config, max_offers, deadline):
+            harvested.append(wp["permalink"])
+            return []
+
+        crawler._harvest_post_comments = fake_harvest
+        await crawler._extract_wanted_post_comments(MagicMock(), posts, site_config)
+        assert harvested == ["p1"]
+
+
+class TestProcessPostCommentAIFallback:
+    """Tests for AI fallback gating on harvested comments."""
+
+    @pytest.fixture
+    def crawler(self):
+        settings = MagicMock()
+        settings.bk_lat = 21.0026
+        settings.bk_lng = 105.8445
+        settings.fb_use_ai_for_comments = True
+        fb = FacebookCrawler(
+            settings=settings,
+            parser=MagicMock(),
+            geocoder=MagicMock(),
+            embedder=MagicMock(),
+            supabase=MagicMock(),
+        )
+        fb.parser.parse_fb_post = AsyncMock(
+            return_value=ExtractedListing(address="Ngõ 75 Giải Phóng, Hà Nội", confidence=0.8)
+        )
+        fb.geocoder.geocode = AsyncMock(return_value=(21.0, 105.8))
+        fb.geocoder.haversine_distance = MagicMock(return_value=500)
+        fb.embedder.embed = AsyncMock(return_value=None)
+        fb.supabase.save_raw_listing = AsyncMock(return_value=None)
+        fb.supabase.get_listing_by_url = AsyncMock(return_value=None)
+        fb.supabase.insert_listing = AsyncMock(return_value={"id": "x"})
+        return fb
+
+    @pytest.mark.asyncio
+    async def test_ai_used_when_phone_present_but_no_address(self, crawler):
+        """Comment with phone + no address → AI parser called to fill address."""
+        post = {
+            "text": "Có phòng trống, liên hệ 0912345678",
+            "permalink": "https://www.facebook.com/groups/1/posts/100?comment_id=5",
+            "author": "Chủ",
+            "is_comment": True,
+            "images": [],
+            "harvested_comment": True,
+        }
+        result = await crawler._process_post(post, MagicMock(), "log")
+        crawler.parser.parse_fb_post.assert_awaited_once()
+        assert result == "new"
+
+    @pytest.mark.asyncio
+    async def test_ai_skipped_when_comment_already_has_address(self, crawler):
+        """Comment with phone + address already extracted → no AI call (saves tokens)."""
+        post = {
+            "text": "Cho thuê phòng 2tr ngõ 75 Giải Phóng, Hà Nội, LH 0912345678",
+            "permalink": "https://www.facebook.com/groups/1/posts/100?comment_id=6",
+            "author": "Chủ",
+            "is_comment": True,
+            "images": [],
+            "harvested_comment": True,
+        }
+        result = await crawler._process_post(post, MagicMock(), "log")
+        crawler.parser.parse_fb_post.assert_not_awaited()
+        assert result == "new"
+
+    @pytest.mark.asyncio
+    async def test_comment_with_price_no_phone_no_address_skipped(self, crawler):
+        """No phone + no address → not AI-eligible; skipped (nothing to show)."""
+        post = {
+            "text": "Cho thuê phòng 2 triệu",
+            "permalink": "https://www.facebook.com/groups/1/posts/100?comment_id=7",
+            "author": "Chủ",
+            "is_comment": True,
+            "images": [],
+            "harvested_comment": True,
+        }
+        result = await crawler._process_post(post, MagicMock(), "log")
+        crawler.parser.parse_fb_post.assert_not_awaited()
+        assert result == "skipped"
+
+
+class TestCollectArticleImages:
+    """Tests for _collect_article_images — FB photo URL collection."""
+
+    @pytest.fixture
+    def crawler(self):
+        settings = MagicMock()
+        settings.bk_lat = 21.0026
+        settings.bk_lng = 105.8445
+        return FacebookCrawler(
+            settings=settings,
+            parser=MagicMock(),
+            geocoder=MagicMock(),
+            embedder=MagicMock(),
+            supabase=MagicMock(),
+        )
+
+    @pytest.mark.asyncio
+    async def test_keeps_full_signed_url(self, crawler):
+        """FB CDN URLs keep their query signature (stripping it → HTTP 403)."""
+        img = AsyncMock()
+        img.scroll_into_view_if_needed = AsyncMock()
+        img.evaluate = AsyncMock(side_effect=[
+            "OK",
+            "https://www.facebook.com/photo/?fbid=123&set=a.456",
+        ])
+        img.get_attribute = AsyncMock(
+            return_value="https://scontent.fhan2-5.fna.fbcdn.net/v/t39.30808-6/1_n.jpg?stp=dst-jpg&_nc_cat=107&oh=00_Af&oe=67F2A1B8"
+        )
+        img.bounding_box = AsyncMock(return_value={"x": 0, "y": 0, "width": 800, "height": 600})
+        imgs = AsyncMock()
+        imgs.count = AsyncMock(return_value=1)
+        imgs.nth = MagicMock(return_value=img)
+        article = MagicMock()
+        article.locator = MagicMock(return_value=imgs)
+
+        result = await crawler._collect_article_images(article)
+        assert result == ["https://scontent.fhan2-5.fna.fbcdn.net/v/t39.30808-6/1_n.jpg?stp=dst-jpg&_nc_cat=107&oh=00_Af&oe=67F2A1B8"]
+
+    @pytest.mark.asyncio
+    async def test_skips_small_avatars(self, crawler):
+        """Images smaller than 80px (avatars) are dropped."""
+        img = AsyncMock()
+        img.scroll_into_view_if_needed = AsyncMock()
+        img.evaluate = AsyncMock(side_effect=[
+            "OK",
+            "https://www.facebook.com/photo/?fbid=789&set=a.456",
+        ])
+        img.get_attribute = AsyncMock(return_value="https://scontent.x.fbcdn.net/avatar.jpg")
+        img.bounding_box = AsyncMock(return_value={"x": 0, "y": 0, "width": 40, "height": 40})
+        imgs = AsyncMock()
+        imgs.count = AsyncMock(return_value=1)
+        imgs.nth = MagicMock(return_value=img)
+        article = MagicMock()
+        article.locator = MagicMock(return_value=imgs)
+
+        result = await crawler._collect_article_images(article)
+        assert result == []
