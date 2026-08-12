@@ -95,6 +95,8 @@ python -m crawler.main --site facebook_groups   # tự dùng session
 
 Detection bài cho thuê dùng **scoring** (giá/diện tích/verb "cho thuê"/SDT… ≥ ngưỡng) và loại bài "đi tìm phòng/ở ghép" qua negative signals. Nếu không có session, crawler vẫn chạy nhưng ít bài hơn.
 
+**Thu hoạch comment dưới bài "cần tìm phòng":** chủ trọ thường trả lời bài hỏi bằng quảng cáo phòng của họ. Crawler mở từng wanted post, moi offer từ comment (chỉ cần có giá/địa chỉ/SĐT), và dedup xuyên bài: cùng SĐT + cùng nội dung (fingerprint đã bỏ SĐT) → 1 listing; cùng SĐT nhưng khác phòng (giá/địa chỉ khác) → giữ riêng. Config qua `.env` (`FB_MAX_WANTED_POSTS`, `FB_MAX_OFFERS_PER_POST`, `FB_HARVEST_PARALLEL`, `FB_HARVEST_BUDGET_SEC`, `FB_USE_AI_FOR_COMMENTS`).
+
 ## 🔧 Env Variables
 
 Xem [`.env.example`](.env.example) đầy đủ. Khác biệt giữa 2 app:
