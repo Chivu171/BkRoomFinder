@@ -21,14 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20.x'
           cache: 'pnpm'
-
-      - name: Install pnpm
-        run: npm i -g pnpm@9
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -51,6 +53,9 @@ jobs:
   crawler:
     name: Crawler (Python)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/crawler
     steps:
       - uses: actions/checkout@v4
 
@@ -72,7 +77,6 @@ jobs:
       - name: Install dependencies
         run: |
           . venv/bin/activate
-          cd apps/crawler
           pip install -r requirements.txt
 
       - name: Syntax check
@@ -118,8 +122,6 @@ jobs:
         uses: trufflesecurity/trufflehog@main
         with:
           path: ./
-          base: main
-          head: main
 
   # ──────────────────────────────────────────────────────────────────
   # Test matrix: verify on Node 20 + 22
@@ -138,14 +140,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'pnpm'
-
-      - name: Install pnpm
-        run: npm i -g pnpm@9
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts

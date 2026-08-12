@@ -1,8 +1,6 @@
 name: Deploy to Vercel
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -19,7 +17,7 @@ jobs:
     name: Deploy (${{ github.event.inputs.environment || 'production' }})
     runs-on: ubuntu-latest
     steps:
-      - uses actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
