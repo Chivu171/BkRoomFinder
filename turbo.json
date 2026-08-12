@@ -10,7 +10,9 @@
       "persistent": true
     },
     "lint": {},
-    "typecheck": {},
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
     "db:push": {},
     "db:migrate": {}
   },
