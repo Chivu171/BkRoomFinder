@@ -54,3 +54,6 @@ apps/crawler/storage_state.json
 
 # Turbo cache
 .turbo/
+
+# Coverage artifacts
+.coverage

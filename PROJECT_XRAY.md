@@ -372,7 +372,7 @@ Xem [`.env.example`](.env.example). Bắt buộc tối thiểu web: `SUPABASE_UR
 
 ## 17. Future Improvements
 
-- 🔴 **Embedding 402** — search vector tắt → `sentence-transformers` local (miễn phí).
+- 🔴 **Embedding 402** — search vector tắt → local embedding (miễn phí), xem plan chi tiết [`.kilo/plans/TIP-003.md`](.kilo/plans/TIP-003.md).
 - Scroll sâu hơn `_extract_group_posts` (10 vòng/3 stale → bắt nhiều wanted).
 - Sửa Meeyland (bypass CF / sitemap); thêm batdongsan/chotot config; thêm 3-5 FB groups → 100+ listings.
 - Landing page + deploy Vercel (S6 còn lại).
