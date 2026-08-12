@@ -213,7 +213,8 @@ export function rankListings(
       const score = hasQueryVec
         ? semantic * 0.65 + distScore * 0.35
         : distScore;
-      const { embedding: _embedding, ...rest } = l;
+      const { embedding, ...rest } = l;
+      void embedding;
       return { ...rest, similarity: Number(score.toFixed(4)) };
     })
     .sort((a, b) => (b.similarity as number) - (a.similarity as number));

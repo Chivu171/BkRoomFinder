@@ -70,7 +70,7 @@ Trả về JSON hợp lệ. Nếu không chắc chắn, bỏ qua field đó.`;
       confidence: 0.9,
       intent: 'search' as const,
     };
-  } catch (e) {
+  } catch {
     aiUnavailable = true;
     return parseQueryRegex(query);
   }
