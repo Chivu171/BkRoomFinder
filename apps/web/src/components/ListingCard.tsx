@@ -1,8 +1,10 @@
-import { Heart, Home, MapPin, Phone, Ruler, ArrowRight } from 'lucide-react';
+import { useState } from 'react';
+import { Heart, MapPin, Phone, Ruler, ArrowRight } from 'lucide-react';
 import type { Listing } from '@bkroomfinder/shared-types';
 import { cn, formatPriceVND } from '@/lib/utils';
 import { getAmenityIcon } from '@/lib/amenities';
 import { DimensionLine } from '@/components/DimensionLine';
+import { DEFAULT_IMG } from '@/lib/constants';
 
 interface ListingCardProps {
   listing: Listing;
@@ -22,6 +24,7 @@ export default function ListingCard({
   style,
 }: ListingCardProps) {
   const hasGeo = listing.lat != null && listing.lng != null;
+  const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <article
@@ -31,21 +34,13 @@ export default function ListingCard({
     >
       {/* Image / number plate */}
       <div className="relative h-44 shrink-0 overflow-hidden bg-navy-deep md:h-auto md:w-52">
-        {listing.images[0] ? (
-          <img
-            src={listing.images[0]}
-            alt={listing.title}
-            loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-          />
-        ) : (
-          <div className="blueprint-grid flex h-full w-full items-center justify-center">
-            <div className="flex flex-col items-center gap-1 text-steel-light">
-              <Home className="h-10 w-10" strokeWidth={1.5} />
-              <span className="text-[10px] uppercase tracking-wider">No image</span>
-            </div>
-          </div>
-        )}
+        <img
+          src={imgFailed ? DEFAULT_IMG : (listing.images[0] ?? DEFAULT_IMG)}
+          alt={listing.title}
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+        />
 
         <span className="absolute left-2.5 top-2.5 flex items-center gap-1.5 rounded bg-navy-deep/90 px-1.5 py-1 font-display text-[11px] font-bold tabular-nums text-gold-bright">
           <MapPin className="h-3 w-3" />

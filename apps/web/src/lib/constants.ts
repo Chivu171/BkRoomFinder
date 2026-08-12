@@ -1,5 +1,8 @@
 export const BK_CENTER = [105.8445, 21.0026] as [number, number];
 
+// Shown for listings with no photo so cards/modals never look empty.
+export const DEFAULT_IMG = '/room-placeholder.jpg';
+
 export const DISTRICTS = ['Hai Bà Trưng', 'Đống Đa', 'Hoàng Mai', 'Cầu Giấy', 'Thanh Xuân', 'Long Biên', 'Ba Đình'];
 
 export const AMENITIES = ['điều hòa', 'máy lạnh', 'nóng lạnh', 'máy giặt', 'bếp', 'bảo vệ', 'camera', 'tủ lạnh', 'gửi xe', 'ban công', 'thang máy'];

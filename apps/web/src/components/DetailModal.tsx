@@ -5,6 +5,7 @@ import { cn, formatPriceVND } from '@/lib/utils';
 import { getAmenityIcon } from '@/lib/amenities';
 import { DimensionLine } from '@/components/DimensionLine';
 import ReportModal from '@/components/ReportModal';
+import { DEFAULT_IMG } from '@/lib/constants';
 
 interface DetailModalProps {
   listing: Listing;
@@ -26,6 +27,7 @@ export default function DetailModal({ listing, isFavorite, onToggleFavorite, onC
   const [showReport, setShowReport] = useState(false);
   const [copied, setCopied] = useState(false);
   const [activeImage, setActiveImage] = useState(0);
+  const [imgFailed, setImgFailed] = useState(false);
 
   const copyInfo = async () => {
     const text = `${listing.title}\n${listing.address}\n${formatPriceVND(listing.price_vnd)}/tháng\n${listing.phones.join(', ')}\n${listing.source_url}`;
@@ -60,14 +62,14 @@ export default function DetailModal({ listing, isFavorite, onToggleFavorite, onC
         </div>
 
         <div className="space-y-6 p-5 sm:p-6">
-          {listing.images.length > 0 && (
-            <div className="relative aspect-video overflow-hidden rounded-lg">
-              <img
-                src={listing.images[activeImage]}
-                alt={listing.title}
-                className="h-full w-full object-cover"
-              />
-              {listing.images.length > 1 && (
+          <div className="relative aspect-video overflow-hidden rounded-lg">
+            <img
+              src={imgFailed ? DEFAULT_IMG : (listing.images[activeImage] ?? DEFAULT_IMG)}
+              alt={listing.title}
+              onError={() => setImgFailed(true)}
+              className="h-full w-full object-cover"
+            />
+            {listing.images.length > 1 && (
                 <div className="absolute inset-x-2 bottom-2 flex justify-center gap-1.5">
                   {listing.images.slice(0, 5).map((img, i) => (
                     <button
@@ -86,7 +88,6 @@ export default function DetailModal({ listing, isFavorite, onToggleFavorite, onC
                 </div>
               )}
             </div>
-          )}
 
           {/* Key specs */}
           <div>
